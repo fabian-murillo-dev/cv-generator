@@ -51,6 +51,7 @@ Once the base CV is in place and a position is provided:
   - Numbered action items
   - Generated file paths at the end
   - Do NOT summarize with a brief "Key takeaway" — show the full detail
+- If the user decides not to apply (at any point), run `generate_cv.py --cv-dir CVs/<PersonName> --discard <role_name>` to mark the row as discarded. Don't delete the role config, output folder or tracker row unless asked.
 - After the feedback, **offer a cover letter** for the same position (one line, e.g. "Want me to write a cover letter for this role?"). If the user accepts, follow "Cover Letters" below.
 
 ## Project Structure
@@ -118,6 +119,7 @@ python3 generate_cv.py --cv-dir CVs/MyCV --list
 python3 generate_cv.py --cv-dir CVs/MyCV <role_name>
 python3 export_pdf.py --cv-dir CVs/MyCV <role_name>
 python3 export_pdf.py --cv-dir CVs/MyCV --cover <role_name>   # cover letter
+python3 generate_cv.py --cv-dir CVs/MyCV --discard <role_name> # mark as discarded in positions.md
 ```
 
 ## Adding a New CV
@@ -195,6 +197,7 @@ Each person's folder contains a `positions.md` file that tracks all generated CV
 - **Description** -- from the `description` field in the role YAML
 - **Source** -- where the job posting was found (from the `source` field in the role YAML)
 - **CV Sent / Replied / Interview** -- checkboxes, updated manually (`[ ]` → `[x]`)
+- **Discarded** -- checkbox for applications the user decided not to pursue. Files and the row are kept as a record.
 - **CV** -- link to the generated PDF
 - **Cover** -- link to the cover letter PDF (`—` until one is exported with `--cover`)
 - **Match** -- from the `match` field in the role YAML

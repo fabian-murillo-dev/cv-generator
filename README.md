@@ -201,11 +201,18 @@ Every time `generate_cv.py` runs, it automatically adds an entry to `positions.m
 | CV Sent | Checkbox — mark `[x]` when the CV has been sent |
 | Replied | Checkbox — mark `[x]` when the company replies |
 | Interview | Checkbox — mark `[x]` when an interview is scheduled |
+| Discarded | Checkbox — marked `[x]` when you decide not to pursue the application (`--discard`) |
 | CV | Link to the generated PDF |
 | Cover | Link to the cover letter PDF (`—` until one is exported with `--cover`) |
 | Match | From the `match` field in the role YAML |
 
-Update the checkboxes manually (`[ ]` → `[x]`) as the application progresses. Duplicate entries for the same role are skipped automatically. Trackers created before the Cover column existed are migrated automatically the next time either script writes to them.
+Update the checkboxes manually (`[ ]` → `[x]`) as the application progresses. Duplicate entries for the same role are skipped automatically. Trackers created before the Discarded or Cover columns existed are migrated automatically the next time either script writes to them.
+
+To mark an application as discarded without deleting anything:
+
+```bash
+python3 generate_cv.py --cv-dir CVs/MyCV --discard <role_name>
+```
 
 ## Adding a New CV
 
