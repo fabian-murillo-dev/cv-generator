@@ -20,7 +20,7 @@ This project is designed to be driven by an AI assistant — specifically [Claud
    - Requirements analysis table (met / partial / unmet)
    - Strong and weak points, and numbered action items
    - Paths to the generated `.md` and `.pdf`
-6. Claude offers to write a cover letter for the same position. If you accept, it writes `output/<role>/cover_<role>.md`, exports it to PDF and links it in `positions.md`.
+6. Claude offers to write a cover letter for the same position. If you accept, it writes `cover_<role>.md` in the application's folder, exports it to PDF and links it in `positions.md`.
 
 **Without an AI:** everything still works, but you have to write each role config in `roles/` by hand (see [Role Config](#role-config)). Only `role` and `summary` are strictly required; the analysis fields are optional.
 
@@ -30,7 +30,7 @@ This project is designed to be driven by an AI assistant — specifically [Claud
 2. **Role configs** (`roles/*.yaml`) — One YAML file per job application, specifying which tags to include, a tailored summary, extra skills, ATS keywords, and the fit analysis.
 3. **Generate** — `generate_cv.py` assembles a tailored CV by filtering the base with the role config, and adds an entry to `positions.md`.
 4. **Export** — `export_pdf.py` strips tag comments, renders a clean, styled PDF using the person's palette, and prints a feedback summary from the role config.
-5. **Cover letter (optional)** — write the letter in `output/<role>/cover_<role>.md`; `export_pdf.py --cover <role>` renders it with the same header and palette as the CV and links it in `positions.md`.
+5. **Cover letter (optional)** — write the letter as `cover_<role>.md` in the application's folder; `export_pdf.py --cover <role>` renders it with the same header and palette as the CV and links it in `positions.md`.
 
 ## Project Structure
 
@@ -49,13 +49,13 @@ CVs/
       ├── positions.md  # Auto-generated position tracker
       ├── style.yaml    # PDF color palette (optional)
       ├── roles/        # .yaml configs (one per job application)
-      └── output/       # One folder per application (named after the role config)
-          └── <role_name>/
+      └── output/       # One numbered folder per application, in generation order
+          └── <NNN>_<role_name>/   # e.g. 007_acme_full_stack/
               ├── cv_<role_name>.md / .pdf
               └── cover_<role_name>.md / .pdf   # optional cover letter
 ```
 
-Each folder under `CVs/` is a self-contained CV project. Only `CVs/Sample/` is tracked in git — all other person folders are gitignored. Generated files are grouped per application in `output/<role_name>/` (the same `<role_name>` as the role YAML), so the CV, cover letter and any other files for one application stay together. Folders from the old flat `output/` layout are migrated automatically (files moved, `positions.md` links updated) the next time either script runs. The whole project is portable: zip it and send it, and all configuration travels with it.
+Each folder under `CVs/` is a self-contained CV project. Only `CVs/Sample/` is tracked in git — all other person folders are gitignored. Generated files are grouped per application in a numbered folder, `output/<NNN>_<role_name>/` (e.g. `007_acme_full_stack/`, same `<role_name>` as the role YAML), so the CV, cover letter and any other files for one application stay together and sort in the order they were generated. `generate_cv.py` assigns the next number when it creates an application; regenerating an existing role reuses its folder. Older layouts (flat `output/` files or unnumbered folders) are migrated automatically the next time either script runs: folders are numbered in `positions.md` row order and tracker links are updated. The whole project is portable: zip it and send it, and all configuration travels with it.
 
 ## Setup
 
@@ -75,7 +75,7 @@ python3 generate_cv.py --cv-dir CVs/MyCV <role_name>
 # Export to PDF
 python3 export_pdf.py --cv-dir CVs/MyCV <role_name>
 
-# Export a cover letter (reads output/<role_name>/cover_<role_name>.md)
+# Export a cover letter (reads output/<NNN>_<role_name>/cover_<role_name>.md)
 python3 export_pdf.py --cv-dir CVs/MyCV --cover <role_name>
 
 # Export all generated CVs and cover letters to PDF
@@ -174,7 +174,7 @@ palette: forest
 
 ## Cover Letters
 
-A cover letter is a plain Markdown file at `CVs/<PersonName>/output/<role_name>/cover_<role_name>.md`, next to the CV for the same role. Write only the letter itself, from the salutation to the signature: one paragraph per line, with a blank line between paragraphs.
+A cover letter is a plain Markdown file at `CVs/<PersonName>/output/<NNN>_<role_name>/cover_<role_name>.md`, next to the CV for the same role. Write only the letter itself, from the salutation to the signature: one paragraph per line, with a blank line between paragraphs.
 
 ```markdown
 Dear Acme Hiring Team,

@@ -69,15 +69,15 @@ CVs/                    # One folder per person
       ├── positions.md  # Auto-generated tracker for all applied positions
       ├── style.yaml    # PDF color palette (e.g. `palette: forest`)
       ├── roles/        # Generated .yaml configs (one per job position)
-      └── output/       # One folder per application (named after the role config)
-          └── <role_name>/
+      └── output/       # One numbered folder per application, in generation order
+          └── <NNN>_<role_name>/   # e.g. 007_acme_full_stack/
               ├── cv_<role_name>.md / .pdf
               └── cover_<role_name>.md / .pdf   # optional cover letter
 ```
 
 Each folder under `CVs/` is a self-contained CV project per person, with its own `cv_base.md`, `roles/`, and `output/`. Only `CVs/Sample/` is tracked in git -- all other person folders are gitignored.
 
-Generated files are grouped per application in `output/<role_name>/` (the same `<role_name>` as the role YAML), so the CV, cover letter and any other files for one application stay together. Folders from the old flat `output/` layout are migrated automatically (files moved, `positions.md` links updated) the next time either script runs.
+Generated files are grouped per application in a numbered folder, `output/<NNN>_<role_name>/` (e.g. `007_acme_full_stack/`, same `<role_name>` as the role YAML), so the CV, cover letter and any other files for one application stay together and sort in the order they were generated. `generate_cv.py` assigns the next number when it creates an application; regenerating an existing role reuses its folder. Older layouts (flat `output/` files or unnumbered folders) are migrated automatically the next time either script runs: folders are numbered in `positions.md` row order and tracker links are updated.
 
 ## How It Works
 
@@ -169,7 +169,7 @@ The PDF uses core Helvetica, which only supports Latin-1: avoid em/en dashes (�
 
 Cover letters are optional and written by Claude, one per role, only when the user asks for one or accepts the offer.
 
-1. Write the letter to `CVs/<PersonName>/output/<role_name>/cover_<role_name>.md` (same `<role_name>` as the role YAML, next to the CV).
+1. Write the letter to `cover_<role_name>.md` inside the application's existing folder, `CVs/<PersonName>/output/<NNN>_<role_name>/` (created by `generate_cv.py`, next to the CV).
 2. Run `export_pdf.py --cv-dir CVs/<PersonName> --cover <role_name>`. This renders the letter with the CV's header and palette, adds today's date and a `Re: <role> - <company>` line, writes `cover_<role_name>.pdf` in the same folder and links it in the **Cover** column of `positions.md`.
 3. Show the letter text in the chat (so the user can paste it into a form) plus the file paths.
 
