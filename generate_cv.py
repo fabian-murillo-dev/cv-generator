@@ -6,6 +6,7 @@ Usage:
     python generate_cv.py <role_name>
     python generate_cv.py --list
     python generate_cv.py --cv-dir CVs/MyCV <role_name>
+    python generate_cv.py --cv-dir CVs/MyCV --discard <role_name>
 
 Examples:
     python generate_cv.py controls_engineer
@@ -370,9 +371,15 @@ def build_cv(role_config: dict, base_cv: Path) -> str:
 
 TRACKER_HEADER = (
     "# Positions Tracker\n\n"
-    "| Date | Company | Position | Description | Source | CV Sent | Replied | Interview | CV | Cover | Match |\n"
-    "|------|---------|----------|-------------|--------|---------|---------|-----------|-------|-------|-------|\n"
+    "| Date | Company | Position | Description | Source | CV Sent | Replied | Interview | Discarded | CV | Cover | Match |\n"
+    "|------|---------|----------|-------------|--------|---------|---------|-----------|-----------|-------|-------|-------|\n"
 )
+
+# Columns added after the tracker format was first released: (name, insert before, fill for old rows).
+LATER_COLUMNS = [
+    ("Discarded", "CV", "[ ]"),
+    ("Cover", "Match", "—"),
+]
 
 
 def _split_row(line: str) -> list:
@@ -383,53 +390,65 @@ def _is_separator(cells: list) -> bool:
     return all(c and set(c) <= set("-: ") for c in cells)
 
 
-def ensure_cover_column(tracker_path: Path):
-    """Add a 'Cover' column (before 'Match') to trackers created before it existed."""
-    lines = tracker_path.read_text().splitlines()
-    out, cover_idx = [], None
-    for line in lines:
-        if line.startswith("|"):
-            cells = _split_row(line)
-            if cover_idx is None:  # header row
-                if "Cover" in cells:
-                    return
-                cover_idx = cells.index("Match") if "Match" in cells else len(cells)
-                cells.insert(cover_idx, "Cover")
-                line = "| " + " | ".join(cells) + " |"
-            elif _is_separator(cells):
-                cells.insert(cover_idx, "-------")
-                line = "|" + "|".join(cells) + "|"
-            else:
-                cells.insert(cover_idx, "—")
-                line = "| " + " | ".join(cells) + " |"
-        out.append(line)
-    if cover_idx is not None:
-        tracker_path.write_text("\n".join(out) + "\n")
-
-
-def set_tracker_cover(cv_dir: Path, role_name: str) -> bool:
-    """Link output/cover_<role>.pdf in the tracker row for this role."""
-    tracker_path = cv_dir / "positions.md"
-    if not tracker_path.exists():
-        return False
-    ensure_cover_column(tracker_path)
-    lines = tracker_path.read_text().splitlines()
-    cv_link = tracker_link(cv_dir, role_name, "cv")
-    cover_link = f"[cover]({tracker_link(cv_dir, role_name, 'cover')})"
-    cover_idx, found = None, False
+def _add_column(lines: list, name: str, before: str, fill: str) -> bool:
+    """Insert a column into the tracker table lines in place; False if it already exists."""
+    idx = None
     for n, line in enumerate(lines):
         if not line.startswith("|"):
             continue
         cells = _split_row(line)
-        if cover_idx is None:
-            cover_idx = cells.index("Cover")
-        elif f"({cv_link})" in line and len(cells) > cover_idx:
-            cells[cover_idx] = cover_link
+        if idx is None:  # header row
+            if name in cells:
+                return False
+            idx = cells.index(before) if before in cells else len(cells)
+            cells.insert(idx, name)
+            lines[n] = "| " + " | ".join(cells) + " |"
+        elif _is_separator(cells):
+            cells.insert(idx, "-" * max(len(name), 3))
+            lines[n] = "|" + "|".join(cells) + "|"
+        else:
+            cells.insert(idx, fill)
+            lines[n] = "| " + " | ".join(cells) + " |"
+    return idx is not None
+
+
+def ensure_tracker_columns(tracker_path: Path):
+    """Add any columns introduced after this tracker was created (Discarded, Cover)."""
+    lines = tracker_path.read_text().splitlines()
+    changed = False
+    for name, before, fill in LATER_COLUMNS:
+        changed |= _add_column(lines, name, before, fill)
+    if changed:
+        tracker_path.write_text("\n".join(lines) + "\n")
+
+
+def set_tracker_cell(cv_dir: Path, role_name: str, column: str, value: str) -> bool:
+    """Set one cell in the tracker row for this role. Returns False if the row isn't found."""
+    tracker_path = cv_dir / "positions.md"
+    if not tracker_path.exists():
+        return False
+    ensure_tracker_columns(tracker_path)
+    lines = tracker_path.read_text().splitlines()
+    col_idx, found = None, False
+    for n, line in enumerate(lines):
+        if not line.startswith("|"):
+            continue
+        cells = _split_row(line)
+        if col_idx is None:
+            col_idx = cells.index(column)
+        elif f"/cv_{role_name}.pdf)" in line and len(cells) > col_idx:
+            cells[col_idx] = value
             lines[n] = "| " + " | ".join(cells) + " |"
             found = True
     if found:
         tracker_path.write_text("\n".join(lines) + "\n")
     return found
+
+
+def set_tracker_cover(cv_dir: Path, role_name: str) -> bool:
+    """Link the role's cover letter PDF in the tracker."""
+    return set_tracker_cell(cv_dir, role_name, "Cover",
+                            f"[cover]({tracker_link(cv_dir, role_name, 'cover')})")
 
 
 def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
@@ -444,7 +463,7 @@ def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
     if not tracker_path.exists():
         tracker_path.write_text(TRACKER_HEADER)
     else:
-        ensure_cover_column(tracker_path)
+        ensure_tracker_columns(tracker_path)
 
     content = tracker_path.read_text()
     # Check if this role already has an entry (by CV path) to avoid duplicates
@@ -459,7 +478,7 @@ def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
     else:
         match = "—"
     source = role_config.get("source", "—")
-    row = f"| {today} | {company} | {position} | {description} | {source} | [ ] | [ ] | [ ] | [{role_name}]({cv_path}) | — | {match} |\n"
+    row = f"| {today} | {company} | {position} | {description} | {source} | [ ] | [ ] | [ ] | [ ] | [{role_name}]({cv_path}) | — | {match} |\n"
     with open(tracker_path, "a") as f:
         f.write(row)
 
@@ -487,6 +506,17 @@ def main():
         return
 
     migrate_output(cv_dir)
+
+    if args[0] == "--discard":
+        if len(args) < 2:
+            print("Error: --discard requires a role name")
+            sys.exit(1)
+        if set_tracker_cell(cv_dir, args[1], "Discarded", "[x]"):
+            print(f"Tracker:   marked {args[1]} as discarded")
+        else:
+            print(f"Error: no positions.md row found for {args[1]}")
+            sys.exit(1)
+        return
 
     role_name = args[0]
     role_config = load_role(role_name, roles_dir)
