@@ -65,39 +65,106 @@ def get_paths(cv_dir: Path):
     return cv_dir / "cv_base.md", cv_dir / "roles", cv_dir / "output"
 
 
-def application_dir(cv_dir: Path, role_name: str) -> Path:
-    """Each application (role config) gets its own folder: output/<role_name>/."""
-    return cv_dir / "output" / role_name
+NUM_WIDTH = 3
+NUMBERED_DIR_RE = re.compile(r"^(\d+)_(.+)$")
+
+
+def application_role(dir_name: str) -> str:
+    """'003_acme_dev' -> 'acme_dev' (unnumbered names are returned unchanged)."""
+    m = NUMBERED_DIR_RE.match(dir_name)
+    return m.group(2) if m else dir_name
+
+
+def find_application_dir(cv_dir: Path, role_name: str):
+    """Return the existing output/<NNN>_<role_name>/ folder, or None."""
+    out = cv_dir / "output"
+    if not out.exists():
+        return None
+    for d in out.iterdir():
+        m = NUMBERED_DIR_RE.match(d.name)
+        if d.is_dir() and m and m.group(2) == role_name:
+            return d
+    return None
+
+
+def _next_number(out: Path) -> int:
+    nums = [int(m.group(1)) for d in out.iterdir()
+            if d.is_dir() and (m := NUMBERED_DIR_RE.match(d.name))]
+    return max(nums, default=0) + 1
+
+
+def application_dir(cv_dir: Path, role_name: str, create: bool = False) -> Path:
+    """Each application gets its own numbered folder: output/<NNN>_<role_name>/.
+
+    Numbers follow generation order. With create=True a missing folder is created
+    with the next number; otherwise a non-existent path is returned.
+    """
+    existing = find_application_dir(cv_dir, role_name)
+    if existing:
+        return existing
+    out = cv_dir / "output"
+    if not create:
+        return out / role_name
+    out.mkdir(parents=True, exist_ok=True)
+    d = out / f"{_next_number(out):0{NUM_WIDTH}d}_{role_name}"
+    d.mkdir()
+    return d
+
+
+def tracker_link(cv_dir: Path, role_name: str, kind: str) -> str:
+    """Relative path used in positions.md for a role's cv/cover PDF."""
+    return f"output/{application_dir(cv_dir, role_name).name}/{kind}_{role_name}.pdf"
 
 
 FLAT_OUTPUT_RE = re.compile(r"^(cv|cover)_(.+?)(_clean)?\.(md|pdf)$")
-FLAT_LINK_RE = re.compile(r"\(output/(cv|cover)_([^/)]+?)\.pdf\)")
+TRACKER_LINK_RE = re.compile(r"\(output/(?:([^/)]+)/)?(cv|cover)_([^/)]+?)\.pdf\)")
 
 
-def migrate_flat_output(cv_dir: Path):
-    """Move files from the old flat output/ layout into output/<role_name>/ and fix tracker links."""
+def migrate_output(cv_dir: Path):
+    """Upgrade older output/ layouts to numbered per-application folders.
+
+    1. Flat files (output/cv_<role>.md) move into a folder per application.
+    2. Unnumbered folders get numbers, in positions.md row order (then by age).
+    3. positions.md links are rewritten to the current folder names.
+    """
     out = cv_dir / "output"
-    moved = set()
-    if out.exists():
-        for f in sorted(out.iterdir()):
-            m = FLAT_OUTPUT_RE.match(f.name) if f.is_file() else None
-            if not m:
-                continue
+    if not out.exists():
+        return
+    tracker = cv_dir / "positions.md"
+    tracker_text = tracker.read_text() if tracker.exists() else ""
+
+    for f in sorted(out.iterdir()):
+        m = FLAT_OUTPUT_RE.match(f.name) if f.is_file() else None
+        if m:
             dest = out / m.group(2)
             dest.mkdir(exist_ok=True)
             f.rename(dest / f.name)
-            moved.add(m.group(2))
 
-    tracker = cv_dir / "positions.md"
-    if tracker.exists():
-        text = tracker.read_text()
-        new = FLAT_LINK_RE.sub(
-            lambda m: f"(output/{m.group(2)}/{m.group(1)}_{m.group(2)}.pdf)", text)
-        if new != text:
+    unnumbered = [d for d in out.iterdir() if d.is_dir() and not NUMBERED_DIR_RE.match(d.name)]
+    if unnumbered:
+        order = []
+        for m in TRACKER_LINK_RE.finditer(tracker_text):
+            if m.group(3) not in order:
+                order.append(m.group(3))
+
+        def sort_key(d):
+            idx = order.index(d.name) if d.name in order else len(order)
+            return (idx, d.stat().st_mtime)
+
+        n = _next_number(out)
+        for d in sorted(unnumbered, key=sort_key):
+            d.rename(out / f"{n:0{NUM_WIDTH}d}_{d.name}")
+            n += 1
+        print(f"Migrated:  numbered {len(unnumbered)} application folder(s) in output/")
+
+    if tracker_text:
+        def relink(m):
+            kind, role = m.group(2), m.group(3)
+            d = find_application_dir(cv_dir, role)
+            return f"(output/{d.name}/{kind}_{role}.pdf)" if d else m.group(0)
+        new = TRACKER_LINK_RE.sub(relink, tracker_text)
+        if new != tracker_text:
             tracker.write_text(new)
-
-    if moved:
-        print(f"Migrated:  {len(moved)} application(s) into output/<role_name>/ folders")
 
 
 def list_roles(roles_dir: Path):
@@ -347,8 +414,8 @@ def set_tracker_cover(cv_dir: Path, role_name: str) -> bool:
         return False
     ensure_cover_column(tracker_path)
     lines = tracker_path.read_text().splitlines()
-    cv_link = f"output/{role_name}/cv_{role_name}.pdf"
-    cover_link = f"[cover](output/{role_name}/cover_{role_name}.pdf)"
+    cv_link = tracker_link(cv_dir, role_name, "cv")
+    cover_link = f"[cover]({tracker_link(cv_dir, role_name, 'cover')})"
     cover_idx, found = None, False
     for n, line in enumerate(lines):
         if not line.startswith("|"):
@@ -371,7 +438,7 @@ def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
     company = role_config.get("company", "—")
     position = role_config.get("role", role_name)
     description = role_config.get("description", "—")
-    cv_path = f"output/{role_name}/cv_{role_name}.pdf"
+    cv_path = tracker_link(cv_dir, role_name, "cv")
     today = date.today().strftime("%Y-%m-%d")
 
     if not tracker_path.exists():
@@ -381,7 +448,7 @@ def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
 
     content = tracker_path.read_text()
     # Check if this role already has an entry (by CV path) to avoid duplicates
-    if cv_path in content:
+    if f"/cv_{role_name}.pdf)" in content:
         print(f"Tracker:   entry already exists for {role_name}")
         return
 
@@ -419,15 +486,14 @@ def main():
         list_roles(roles_dir)
         return
 
-    migrate_flat_output(cv_dir)
+    migrate_output(cv_dir)
 
     role_name = args[0]
     role_config = load_role(role_name, roles_dir)
 
     cv_text = build_cv(role_config, base_cv)
 
-    app_dir = application_dir(cv_dir, role_name)
-    app_dir.mkdir(parents=True, exist_ok=True)
+    app_dir = application_dir(cv_dir, role_name, create=True)
     out_path = app_dir / f"cv_{role_name}.md"
     out_path.write_text(cv_text)
 

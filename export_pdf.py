@@ -15,8 +15,8 @@ Examples:
     python export_pdf.py --cv-dir CVs/MyCV fluor_controls_engineer
     python export_pdf.py --cv-dir CVs/MyCV --cover fluor_controls_engineer
 
-Files live in one folder per application: output/<role_name>/.
---cover renders output/<role_name>/cover_<role_name>.md as a one-page letter with the same
+Files live in one numbered folder per application: output/<NNN>_<role_name>/.
+--cover renders output/<NNN>_<role_name>/cover_<role_name>.md as a one-page letter with the same
 header and palette as the CV, and links it in positions.md.
 """
 
@@ -34,8 +34,8 @@ except ImportError:
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from generate_cv import (SECTION_ALIASES, application_dir, build_header,
-                         migrate_flat_output, set_tracker_cover)
+from generate_cv import (SECTION_ALIASES, application_dir, application_role,
+                         build_header, migrate_output, set_tracker_cover)
 
 DEFAULT_CV_DIR = Path(__file__).parent / "CVs" / "Sample"
 
@@ -687,14 +687,14 @@ def main():
         print(__doc__.strip())
         sys.exit(1)
 
-    migrate_flat_output(cv_dir)
+    migrate_output(cv_dir)
 
     if args[0] == "--all":
         output_dir = cv_dir / "output"
         app_dirs = sorted(d for d in output_dir.iterdir() if d.is_dir()) if output_dir.exists() else []
         exported = 0
         for d in app_dirs:
-            name = d.name
+            name = application_role(d.name)
             if (d / f"cv_{name}.md").exists() or (d / f"cv_{name}_clean.md").exists():
                 export_role(name, cv_dir)
                 exported += 1
