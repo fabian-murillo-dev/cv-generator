@@ -51,12 +51,13 @@ Once the base CV is in place and a position is provided:
   - Numbered action items
   - Generated file paths at the end
   - Do NOT summarize with a brief "Key takeaway" — show the full detail
+- After the feedback, **offer a cover letter** for the same position (one line, e.g. "Want me to write a cover letter for this role?"). If the user accepts, follow "Cover Letters" below.
 
 ## Project Structure
 
 ```
 generate_cv.py          # Reads base CV + role config, outputs tailored .md
-export_pdf.py           # Converts output .md files to styled PDFs
+export_pdf.py           # Converts output .md files (CVs and cover letters) to styled PDFs
 CVs/                    # One folder per person
   ├── Sample/           # Example CV (tracked in git)
   │   ├── cv_base.md
@@ -68,10 +69,15 @@ CVs/                    # One folder per person
       ├── positions.md  # Auto-generated tracker for all applied positions
       ├── style.yaml    # PDF color palette (e.g. `palette: forest`)
       ├── roles/        # Generated .yaml configs (one per job position)
-      └── output/       # Generated CVs (.md and .pdf)
+      └── output/       # One folder per application (named after the role config)
+          └── <role_name>/
+              ├── cv_<role_name>.md / .pdf
+              └── cover_<role_name>.md / .pdf   # optional cover letter
 ```
 
 Each folder under `CVs/` is a self-contained CV project per person, with its own `cv_base.md`, `roles/`, and `output/`. Only `CVs/Sample/` is tracked in git -- all other person folders are gitignored.
+
+Generated files are grouped per application in `output/<role_name>/` (the same `<role_name>` as the role YAML), so the CV, cover letter and any other files for one application stay together. Folders from the old flat `output/` layout are migrated automatically (files moved, `positions.md` links updated) the next time either script runs.
 
 ## How It Works
 
@@ -111,6 +117,7 @@ python3 export_pdf.py --all
 python3 generate_cv.py --cv-dir CVs/MyCV --list
 python3 generate_cv.py --cv-dir CVs/MyCV <role_name>
 python3 export_pdf.py --cv-dir CVs/MyCV <role_name>
+python3 export_pdf.py --cv-dir CVs/MyCV --cover <role_name>   # cover letter
 ```
 
 ## Adding a New CV
@@ -158,6 +165,27 @@ Available palettes (defined in `PALETTES` in `export_pdf.py`):
 
 The PDF uses core Helvetica, which only supports Latin-1: avoid em/en dashes (—, –), curly quotes and bullets (•) in `cv_base.md` and role configs. Use `-` and straight quotes instead (accented letters like á, é, ñ are fine).
 
+## Cover Letters
+
+Cover letters are optional and written by Claude, one per role, only when the user asks for one or accepts the offer.
+
+1. Write the letter to `CVs/<PersonName>/output/<role_name>/cover_<role_name>.md` (same `<role_name>` as the role YAML, next to the CV).
+2. Run `export_pdf.py --cv-dir CVs/<PersonName> --cover <role_name>`. This renders the letter with the CV's header and palette, adds today's date and a `Re: <role> - <company>` line, writes `cover_<role_name>.pdf` in the same folder and links it in the **Cover** column of `positions.md`.
+3. Show the letter text in the chat (so the user can paste it into a form) plus the file paths.
+
+**File format:** only the letter itself, from the salutation to the signature name. One paragraph per line, blank line between paragraphs. No header, date, subject line or contact block (the PDF adds them). No Markdown headings or bullets.
+
+**Writing guidelines:**
+- Write in the language of the job posting (usually the same language as the CV).
+- One page: about 250-400 words, 4-6 paragraphs.
+- Address the company by name (e.g. "Dear Workstream Hiring Team,"); use a named person only if the posting gives one.
+- Opening: the position, years of experience, and one specific, genuine reason this company or mission fits. No generic flattery.
+- Body: 2-3 paragraphs that map the candidate's strongest, most relevant experience to the posting's top requirements (use the role YAML's `strong_points` and `requirements_analysis`). Name concrete systems, stacks and employers.
+- Gaps: never claim skills or results that aren't in `cv_base.md`. Don't invent metrics, clients or scale. For a notable gap, either show adjacent experience honestly or, if it's an explicit requirement (e.g. a certification), state it plainly and say how it will be closed.
+- Mention practical fit when the posting asks about it (location, hybrid schedule), but leave out work-permit or immigration details unless the user asks.
+- Close with a short call to action and "Sincerely," followed by the person's full name.
+- Same Latin-1 rule as the CV: plain `-` and straight quotes.
+
 ## Position Tracking
 
 Each person's folder contains a `positions.md` file that tracks all generated CVs. It is auto-created and appended by `generate_cv.py`. Columns:
@@ -168,4 +196,5 @@ Each person's folder contains a `positions.md` file that tracks all generated CV
 - **Source** -- where the job posting was found (from the `source` field in the role YAML)
 - **CV Sent / Replied / Interview** -- checkboxes, updated manually (`[ ]` → `[x]`)
 - **CV** -- link to the generated PDF
+- **Cover** -- link to the cover letter PDF (`—` until one is exported with `--cover`)
 - **Match** -- from the `match` field in the role YAML

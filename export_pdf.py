@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Export a generated CV markdown to a styled PDF.
+Export a generated CV (and optional cover letter) markdown to a styled PDF.
 
 Usage:
     python export_pdf.py <role_name>
+    python export_pdf.py --cover <role_name>
     python export_pdf.py --all
     python export_pdf.py --cv-dir CVs/MyCV <role_name>
 
@@ -12,10 +13,16 @@ Examples:
     python export_pdf.py worley_automation_consultant
     python export_pdf.py --all
     python export_pdf.py --cv-dir CVs/MyCV fluor_controls_engineer
+    python export_pdf.py --cv-dir CVs/MyCV --cover fluor_controls_engineer
+
+Files live in one folder per application: output/<role_name>/.
+--cover renders output/<role_name>/cover_<role_name>.md as a one-page letter with the same
+header and palette as the CV, and links it in positions.md.
 """
 
 import sys
 import re
+from datetime import date
 from pathlib import Path
 
 try:
@@ -27,7 +34,8 @@ except ImportError:
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from generate_cv import SECTION_ALIASES
+from generate_cv import (SECTION_ALIASES, application_dir, build_header,
+                         migrate_flat_output, set_tracker_cover)
 
 DEFAULT_CV_DIR = Path(__file__).parent / "CVs" / "Sample"
 
@@ -542,7 +550,7 @@ def print_feedback(role_config: dict):
 
 
 def export_role(role_name: str, cv_dir: Path):
-    output_dir = cv_dir / "output"
+    output_dir = application_dir(cv_dir, role_name)
     roles_dir = cv_dir / "roles"
 
     # Try _clean version first, fall back to regular
@@ -580,6 +588,84 @@ def export_role(role_name: str, cv_dir: Path):
     return True
 
 
+# Characters outside Latin-1 that commonly sneak into prose; core Helvetica can't draw them.
+LATIN1_FIXES = str.maketrans({
+    "\u2014": "-", "\u2013": "-", "\u2018": "'", "\u2019": "'",
+    "\u201c": '"', "\u201d": '"', "\u2022": "-", "\u2026": "...", "\u00a0": " ",
+})
+
+
+def latin1_safe(text: str) -> str:
+    text = text.translate(LATIN1_FIXES)
+    return text.encode("latin-1", errors="replace").decode("latin-1")
+
+
+COVER_SIZE = 10
+COVER_LINE_H = 5.2
+
+
+def render_cover_body(pdf, text: str, role_config: dict):
+    """Date, subject line, then the letter: one paragraph per line, blank line between paragraphs."""
+    w = pdf.content_width
+    lines = [l for l in text.splitlines() if not l.startswith("Title:")]
+    body = latin1_safe("\n".join(lines)).strip()
+
+    today = date.today()
+    pdf.ln(7)
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.set_text_color(*COLOR_MUTED)
+    pdf.cell(w, 5, f"{today.strftime('%B')} {today.day}, {today.year}",
+             new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+
+    role, company = role_config.get("role"), role_config.get("company")
+    subject = " - ".join(x for x in (role, company) if x)
+    if subject:
+        pdf.ln(3)
+        pdf.set_font("Helvetica", "B", 10.5)
+        pdf.set_text_color(*COLOR_DARK)
+        pdf.cell(w, 5.5, latin1_safe(f"Re: {subject}"), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+    pdf.ln(5)
+
+    pdf.set_font("Helvetica", "", COVER_SIZE)
+    pdf.set_text_color(*COLOR_TEXT)
+    for para in re.split(r"\n\s*\n", body):
+        for line in para.splitlines():
+            line = line.strip().replace("**", "")
+            if line:
+                pdf.multi_cell(w, COVER_LINE_H, line, align="L",
+                               new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        pdf.ln(3)
+
+
+def export_cover(role_name: str, cv_dir: Path):
+    output_dir = application_dir(cv_dir, role_name)
+    md_path = output_dir / f"cover_{role_name}.md"
+    if not md_path.exists():
+        print(f"Error: no cover letter found at {md_path}")
+        return False
+
+    role_path = cv_dir / "roles" / f"{role_name}.yaml"
+    role_config = yaml.safe_load(role_path.read_text()) if role_path.exists() else {}
+
+    palette = apply_palette(cv_dir)
+    header = build_header(role_config, cv_dir / "cv_base.md")
+    pdf = build_pdf(parse_clean_md(clean_markdown(header)))
+    render_cover_body(pdf, md_path.read_text(), role_config)
+
+    pdf_path = output_dir / f"cover_{role_name}.pdf"
+    pdf.output(str(pdf_path))
+
+    print(f"Cover PDF exported: {pdf_path}")
+    print(f"    Source:   {md_path.name}")
+    print(f"    Palette:  {palette}")
+    print(f"    Pages:    {pdf.page_no()}")
+    if set_tracker_cover(cv_dir, role_name):
+        print(f"    Tracker:  linked cover in positions.md")
+    else:
+        print(f"    Tracker:  no positions.md row for {role_name} (run generate_cv.py first)")
+    return True
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__.strip())
@@ -595,21 +681,39 @@ def main():
         print(__doc__.strip())
         sys.exit(1)
 
+    cover = "--cover" in args
+    args = [a for a in args if a != "--cover"]
+    if not args:
+        print(__doc__.strip())
+        sys.exit(1)
+
+    migrate_flat_output(cv_dir)
+
     if args[0] == "--all":
         output_dir = cv_dir / "output"
-        md_files = sorted(output_dir.glob("cv_*_clean.md"))
-        if not md_files:
-            md_files = sorted(output_dir.glob("cv_*.md"))
-        if not md_files:
+        app_dirs = sorted(d for d in output_dir.iterdir() if d.is_dir()) if output_dir.exists() else []
+        exported = 0
+        for d in app_dirs:
+            name = d.name
+            if (d / f"cv_{name}.md").exists() or (d / f"cv_{name}_clean.md").exists():
+                export_role(name, cv_dir)
+                exported += 1
+                print()
+            if (d / f"cover_{name}.md").exists():
+                export_cover(name, cv_dir)
+                exported += 1
+                print()
+        if not exported:
             print(f"No CV files found in {output_dir}")
             sys.exit(1)
-        for f in md_files:
-            name = f.stem.replace("cv_", "").replace("_clean", "")
-            export_role(name, cv_dir)
-            print()
         return
 
-    export_role(args[0], cv_dir)
+    if cover:
+        ok = export_cover(args[0], cv_dir)
+    else:
+        ok = export_role(args[0], cv_dir)
+    if not ok:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

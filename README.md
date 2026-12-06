@@ -20,6 +20,7 @@ This project is designed to be driven by an AI assistant — specifically [Claud
    - Requirements analysis table (met / partial / unmet)
    - Strong and weak points, and numbered action items
    - Paths to the generated `.md` and `.pdf`
+6. Claude offers to write a cover letter for the same position. If you accept, it writes `output/<role>/cover_<role>.md`, exports it to PDF and links it in `positions.md`.
 
 **Without an AI:** everything still works, but you have to write each role config in `roles/` by hand (see [Role Config](#role-config)). Only `role` and `summary` are strictly required; the analysis fields are optional.
 
@@ -29,13 +30,14 @@ This project is designed to be driven by an AI assistant — specifically [Claud
 2. **Role configs** (`roles/*.yaml`) — One YAML file per job application, specifying which tags to include, a tailored summary, extra skills, ATS keywords, and the fit analysis.
 3. **Generate** — `generate_cv.py` assembles a tailored CV by filtering the base with the role config, and adds an entry to `positions.md`.
 4. **Export** — `export_pdf.py` strips tag comments, renders a clean, styled PDF using the person's palette, and prints a feedback summary from the role config.
+5. **Cover letter (optional)** — write the letter in `output/<role>/cover_<role>.md`; `export_pdf.py --cover <role>` renders it with the same header and palette as the CV and links it in `positions.md`.
 
 ## Project Structure
 
 ```
 CLAUDE.md               # Instructions for Claude Code (the AI workflow)
 generate_cv.py          # Reads base CV + role config, outputs tailored .md
-export_pdf.py           # Converts output .md files to styled PDFs
+export_pdf.py           # Converts output .md files (CVs and cover letters) to styled PDFs
 CVs/
   ├── Sample/           # Example CV (tracked in git)
   │   ├── cv_base.md
@@ -47,10 +49,13 @@ CVs/
       ├── positions.md  # Auto-generated position tracker
       ├── style.yaml    # PDF color palette (optional)
       ├── roles/        # .yaml configs (one per job application)
-      └── output/       # Generated .md and .pdf files
+      └── output/       # One folder per application (named after the role config)
+          └── <role_name>/
+              ├── cv_<role_name>.md / .pdf
+              └── cover_<role_name>.md / .pdf   # optional cover letter
 ```
 
-Each folder under `CVs/` is a self-contained CV project. Only `CVs/Sample/` is tracked in git — all other person folders are gitignored. The whole project is portable: zip it and send it, and all configuration travels with it.
+Each folder under `CVs/` is a self-contained CV project. Only `CVs/Sample/` is tracked in git — all other person folders are gitignored. Generated files are grouped per application in `output/<role_name>/` (the same `<role_name>` as the role YAML), so the CV, cover letter and any other files for one application stay together. Folders from the old flat `output/` layout are migrated automatically (files moved, `positions.md` links updated) the next time either script runs. The whole project is portable: zip it and send it, and all configuration travels with it.
 
 ## Setup
 
@@ -70,7 +75,10 @@ python3 generate_cv.py --cv-dir CVs/MyCV <role_name>
 # Export to PDF
 python3 export_pdf.py --cv-dir CVs/MyCV <role_name>
 
-# Export all generated CVs to PDF
+# Export a cover letter (reads output/<role_name>/cover_<role_name>.md)
+python3 export_pdf.py --cv-dir CVs/MyCV --cover <role_name>
+
+# Export all generated CVs and cover letters to PDF
 python3 export_pdf.py --cv-dir CVs/MyCV --all
 ```
 
@@ -164,6 +172,21 @@ palette: forest
 
 **Character set:** the PDF uses core Helvetica, which only supports Latin-1. Avoid em/en dashes (—, –), curly quotes and bullets (•) in `cv_base.md` and role configs; use `-` and straight quotes instead. Accented letters (á, é, ñ) are fine.
 
+## Cover Letters
+
+A cover letter is a plain Markdown file at `CVs/<PersonName>/output/<role_name>/cover_<role_name>.md`, next to the CV for the same role. Write only the letter itself, from the salutation to the signature: one paragraph per line, with a blank line between paragraphs.
+
+```markdown
+Dear Acme Hiring Team,
+
+I am applying for the Full Stack Developer position...
+
+Sincerely,
+Jane Doe
+```
+
+`export_pdf.py --cover <role_name>` adds everything else: the same header as the CV (name, role title, contact details), the person's palette, today's date and a `Re: <role> - <company>` line taken from the role config. It writes `cover_<role_name>.pdf` and links it in the **Cover** column of `positions.md`. Keep the letter to one page (about 250-400 words). The same Latin-1 rule applies, although common dashes and curly quotes are converted automatically.
+
 ## Position Tracking
 
 Every time `generate_cv.py` runs, it automatically adds an entry to `positions.md` in the person's CV folder. The tracker is a Markdown table with the following columns:
@@ -179,9 +202,10 @@ Every time `generate_cv.py` runs, it automatically adds an entry to `positions.m
 | Replied | Checkbox — mark `[x]` when the company replies |
 | Interview | Checkbox — mark `[x]` when an interview is scheduled |
 | CV | Link to the generated PDF |
+| Cover | Link to the cover letter PDF (`—` until one is exported with `--cover`) |
 | Match | From the `match` field in the role YAML |
 
-Update the checkboxes manually (`[ ]` → `[x]`) as the application progresses. Duplicate entries for the same role are skipped automatically.
+Update the checkboxes manually (`[ ]` → `[x]`) as the application progresses. Duplicate entries for the same role are skipped automatically. Trackers created before the Cover column existed are migrated automatically the next time either script writes to them.
 
 ## Adding a New CV
 
