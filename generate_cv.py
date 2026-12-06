@@ -65,6 +65,41 @@ def get_paths(cv_dir: Path):
     return cv_dir / "cv_base.md", cv_dir / "roles", cv_dir / "output"
 
 
+def application_dir(cv_dir: Path, role_name: str) -> Path:
+    """Each application (role config) gets its own folder: output/<role_name>/."""
+    return cv_dir / "output" / role_name
+
+
+FLAT_OUTPUT_RE = re.compile(r"^(cv|cover)_(.+?)(_clean)?\.(md|pdf)$")
+FLAT_LINK_RE = re.compile(r"\(output/(cv|cover)_([^/)]+?)\.pdf\)")
+
+
+def migrate_flat_output(cv_dir: Path):
+    """Move files from the old flat output/ layout into output/<role_name>/ and fix tracker links."""
+    out = cv_dir / "output"
+    moved = set()
+    if out.exists():
+        for f in sorted(out.iterdir()):
+            m = FLAT_OUTPUT_RE.match(f.name) if f.is_file() else None
+            if not m:
+                continue
+            dest = out / m.group(2)
+            dest.mkdir(exist_ok=True)
+            f.rename(dest / f.name)
+            moved.add(m.group(2))
+
+    tracker = cv_dir / "positions.md"
+    if tracker.exists():
+        text = tracker.read_text()
+        new = FLAT_LINK_RE.sub(
+            lambda m: f"(output/{m.group(2)}/{m.group(1)}_{m.group(2)}.pdf)", text)
+        if new != text:
+            tracker.write_text(new)
+
+    if moved:
+        print(f"Migrated:  {len(moved)} application(s) into output/<role_name>/ folders")
+
+
 def list_roles(roles_dir: Path):
     roles = sorted(p.stem for p in roles_dir.glob("*.yaml"))
     if not roles:
@@ -183,13 +218,20 @@ def get_ats_keywords(role_config: dict) -> list:
     return ats
 
 
+def build_header(role_config: dict, base_cv: Path) -> str:
+    """Return the base CV header (name, title, contact) with the role title swapped in."""
+    base_text = base_cv.read_text()
+    header_match = re.match(r"(.*?)(?=^## )", base_text, re.DOTALL | re.MULTILINE)
+    header = header_match.group(1) if header_match else ""
+    role_title = role_config.get("role")
+    if role_title:
+        header = re.sub(r"\*\*.+?\*\*", f"**{role_title}**", header, count=1)
+    return header
+
+
 def build_cv(role_config: dict, base_cv: Path) -> str:
     base_text = base_cv.read_text()
     include_tags = set(role_config.get("include_tags", []))
-
-    # Extract the header (everything before first ## section)
-    header_match = re.match(r"(.*?)(?=^## )", base_text, re.DOTALL | re.MULTILINE)
-    header = header_match.group(1) if header_match else ""
 
     sections = parse_base_cv(base_text)
 
@@ -197,14 +239,7 @@ def build_cv(role_config: dict, base_cv: Path) -> str:
     parts = []
 
     # Header with swapped role title
-    role_title = role_config["role"]
-    new_header = re.sub(
-        r"\*\*.+?\*\*",
-        f"**{role_title}**",
-        header,
-        count=1,
-    )
-    parts.append(new_header.rstrip())
+    parts.append(build_header(role_config, base_cv).rstrip())
 
     # Professional Summary -- preserve original section name (e.g. "Perfil Profesional")
     summary_name, _ = find_section(sections, "summary")
@@ -266,23 +301,83 @@ def build_cv(role_config: dict, base_cv: Path) -> str:
     return output
 
 
+TRACKER_HEADER = (
+    "# Positions Tracker\n\n"
+    "| Date | Company | Position | Description | Source | CV Sent | Replied | Interview | CV | Cover | Match |\n"
+    "|------|---------|----------|-------------|--------|---------|---------|-----------|-------|-------|-------|\n"
+)
+
+
+def _split_row(line: str) -> list:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _is_separator(cells: list) -> bool:
+    return all(c and set(c) <= set("-: ") for c in cells)
+
+
+def ensure_cover_column(tracker_path: Path):
+    """Add a 'Cover' column (before 'Match') to trackers created before it existed."""
+    lines = tracker_path.read_text().splitlines()
+    out, cover_idx = [], None
+    for line in lines:
+        if line.startswith("|"):
+            cells = _split_row(line)
+            if cover_idx is None:  # header row
+                if "Cover" in cells:
+                    return
+                cover_idx = cells.index("Match") if "Match" in cells else len(cells)
+                cells.insert(cover_idx, "Cover")
+                line = "| " + " | ".join(cells) + " |"
+            elif _is_separator(cells):
+                cells.insert(cover_idx, "-------")
+                line = "|" + "|".join(cells) + "|"
+            else:
+                cells.insert(cover_idx, "—")
+                line = "| " + " | ".join(cells) + " |"
+        out.append(line)
+    if cover_idx is not None:
+        tracker_path.write_text("\n".join(out) + "\n")
+
+
+def set_tracker_cover(cv_dir: Path, role_name: str) -> bool:
+    """Link output/cover_<role>.pdf in the tracker row for this role."""
+    tracker_path = cv_dir / "positions.md"
+    if not tracker_path.exists():
+        return False
+    ensure_cover_column(tracker_path)
+    lines = tracker_path.read_text().splitlines()
+    cv_link = f"output/{role_name}/cv_{role_name}.pdf"
+    cover_link = f"[cover](output/{role_name}/cover_{role_name}.pdf)"
+    cover_idx, found = None, False
+    for n, line in enumerate(lines):
+        if not line.startswith("|"):
+            continue
+        cells = _split_row(line)
+        if cover_idx is None:
+            cover_idx = cells.index("Cover")
+        elif f"({cv_link})" in line and len(cells) > cover_idx:
+            cells[cover_idx] = cover_link
+            lines[n] = "| " + " | ".join(cells) + " |"
+            found = True
+    if found:
+        tracker_path.write_text("\n".join(lines) + "\n")
+    return found
+
+
 def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
     """Append an entry to positions.md in the CV directory."""
     tracker_path = cv_dir / "positions.md"
     company = role_config.get("company", "—")
     position = role_config.get("role", role_name)
     description = role_config.get("description", "—")
-    cv_path = f"output/cv_{role_name}.pdf"
+    cv_path = f"output/{role_name}/cv_{role_name}.pdf"
     today = date.today().strftime("%Y-%m-%d")
 
-    header = (
-        "# Positions Tracker\n\n"
-        "| Date | Company | Position | Description | Source | CV Sent | Replied | Interview | CV | Match |\n"
-        "|------|---------|----------|-------------|--------|---------|---------|-----------|-------|-------|\n"
-    )
-
     if not tracker_path.exists():
-        tracker_path.write_text(header)
+        tracker_path.write_text(TRACKER_HEADER)
+    else:
+        ensure_cover_column(tracker_path)
 
     content = tracker_path.read_text()
     # Check if this role already has an entry (by CV path) to avoid duplicates
@@ -297,7 +392,7 @@ def update_positions_tracker(cv_dir: Path, role_name: str, role_config: dict):
     else:
         match = "—"
     source = role_config.get("source", "—")
-    row = f"| {today} | {company} | {position} | {description} | {source} | [ ] | [ ] | [ ] | [{role_name}]({cv_path}) | {match} |\n"
+    row = f"| {today} | {company} | {position} | {description} | {source} | [ ] | [ ] | [ ] | [{role_name}]({cv_path}) | — | {match} |\n"
     with open(tracker_path, "a") as f:
         f.write(row)
 
@@ -324,13 +419,16 @@ def main():
         list_roles(roles_dir)
         return
 
+    migrate_flat_output(cv_dir)
+
     role_name = args[0]
     role_config = load_role(role_name, roles_dir)
 
     cv_text = build_cv(role_config, base_cv)
 
-    output_dir.mkdir(exist_ok=True)
-    out_path = output_dir / f"cv_{role_name}.md"
+    app_dir = application_dir(cv_dir, role_name)
+    app_dir.mkdir(parents=True, exist_ok=True)
+    out_path = app_dir / f"cv_{role_name}.md"
     out_path.write_text(cv_text)
 
     print(f"Generated: {out_path}")
